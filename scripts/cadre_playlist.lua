@@ -3,6 +3,7 @@ cadre_playlist.lua
 ]]
 local mp = require "mp"
 local assdraw = require "mp.assdraw"
+local utils = require "mp.utils"
 local common = dofile(mp.command_native({"expand-path", "~~/scripts/cadre/scripts/cadre_common.lua"}))
 common.register_script("cadre_playlist")
 
@@ -770,16 +771,18 @@ local function is_media_file(name)
 end
 
 local function get_dir_and_name(path)
-    if not path then
+    if not path or path:match("^https?://") then
         return nil, nil
     end
-    if path:match("^https?://") then
-        return nil, nil
+    local abs_path = utils.join_path(mp.get_property("working-directory", ""), path)
+    local dir, name = utils.split_path(abs_path)
+    if not dir or dir == "" then
+        dir = mp.get_property("working-directory", ".")
     end
-    local dir = path:match("^(.+)[/\\][^/\\]+$")
-    local name = path:match("[/\\]([^/\\]+)$") or path
-    if not dir then
-        dir = "."
+    -- Strip trailing slash for clean joining later (except for drive roots like C:\)
+    dir = dir:gsub("[/\\]+$", "")
+    if dir:match("^%a:$") then
+        dir = dir .. "\\"
     end
     return dir, name
 end
@@ -791,20 +794,17 @@ local function next_file_in_folder()
         return nil
     end
 
-    -- Use dir command to list files
-    local cmd = 'dir /b "' .. dir .. '"'
-    local handle = io.popen(cmd)
-    if not handle then
+    local entries = utils.readdir(dir, "files")
+    if not entries then
         return nil
     end
 
     local files = {}
-    for line in handle:lines() do
+    for _, line in ipairs(entries) do
         if is_media_file(line) then
             files[#files + 1] = line
         end
     end
-    handle:close()
 
     table.sort(files)
 
@@ -819,7 +819,7 @@ local function next_file_in_folder()
         return nil
     end
 
-    return dir .. "\\" .. files[idx + 1]
+    return utils.join_path(dir, files[idx + 1])
 end
 
 local auto_next_triggered_for = nil
@@ -876,10 +876,10 @@ mp.add_periodic_timer(
             return
         end
 
-        mp.commandv("loadfile", next_path, "append-play")
-        local new_pl = mp.get_property_native("playlist", {})
-        mp.commandv("playlist-play-index", #new_pl - 1)
-        mp.set_property_bool("pause", false)
+        mp.commandv("loadfile", next_path, "append")
+		local new_pl = mp.get_property_native("playlist", {})
+		mp.commandv("playlist-play-index", #new_pl - 1)
+		mp.set_property_bool("pause", false)
     end
 )
 --------------------------------------------------------------------------------
@@ -1738,6 +1738,11 @@ local function update_keyboard_bindings(enabled)
             mp.remove_key_binding(binding.name)
         end
     end
+    if enabled and search_active then
+        enable_search_bindings()
+    else
+        disable_search_bindings()
+    end
 end
 
 local function osc_popup_under_mouse()
@@ -2121,7 +2126,7 @@ end
 
 mp.register_script_message("playlist-mbtn-left-down", relay_down)
 mp.register_script_message("playlist-mbtn-left-up", relay_up)
-mp.add_key_binding("Shift+a", "cadre_playlist_select_all", select_all, {repeatable = false})
+common.bind("playlist_select_all", "Shift+a", "cadre_playlist_select_all", select_all, {repeatable = false})
 
 local function update_mbtn_binding()
     local osc_claimed = common.is_script_loaded("cadre_osc")
@@ -2166,10 +2171,13 @@ mp.observe_property("user-data/cadre_scripts/cadre_osc/loaded", "bool", update_m
 mp.observe_property("user-data/cadre_scripts/cadre_titlebar/loaded", "bool", update_mbtn_binding)
 
 -- DEL bindings
-mp.add_key_binding("DEL", "cadre_playlist_delete", remove_selected)
-mp.add_key_binding("Shift+DEL", "cadre_playlist_shift_delete", delete_selected_to_recycle_bin)
-mp.add_key_binding("DEL", "cadre_playlist_delete", remove_selected)
-mp.add_key_binding("Shift+DEL", "cadre_playlist_shift_delete", delete_selected_to_recycle_bin)
+common.bind("playlist_delete", "DEL", "cadre_playlist_delete", remove_selected)
+common.bind(
+    "playlist_delete_to_recycle_bin",
+    "Shift+DEL",
+    "cadre_playlist_shift_delete",
+    delete_selected_to_recycle_bin
+)
 
 --------------------------------------------------------------------------------
 -- VISIBILITY / BRIDGE
